@@ -1,90 +1,74 @@
-FROM ubuntu:16.04
+FROM python:3.6.13-alpine3.12
 
 # make application directory
-RUN mkdir -p /app
-
-# add apl user/group
-RUN groupadd -g 1000 apl \
- && useradd -g apl -s /bin/bash -u 1000 -p apl apl \
- && echo 'apl ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers \
- && chown -R apl:apl /app
+RUN mkdir -p /app/ibet-SmartContract/
 
 # install packages
-RUN apt-get update && \
-    apt-get install -y \
-            build-essential \
-            libleveldb-dev \
-            git \
-            libdb-dev \
-            libsodium-dev \
-            libtinfo-dev \
-            sysvbanner \
-            unzip \
-            wget \
-            wrk \
-            zlib1g-dev \
-            ca-certificates \
-            curl \
-            libbz2-dev \
-            libreadline-dev \
-            libsqlite3-dev \
-            libssl-dev \
-            zlib1g-dev \
-            libffi-dev \
-            python3-dev \
-            libpq-dev \
-            automake \
-            pkg-config \
-            libtool \
-            libgmp-dev \
-            language-pack-ja-base \
-            language-pack-ja \
-            libyaml-cpp-dev \
-            libgcc1 \
-            libstdc++6 \
-            libz3-dev \
-            jq \
-            expect
+RUN apk update \
+ && apk add --no-cache --virtual .build-deps \
+      # use Python package installation
+      make \
+      gcc \
+      pkgconfig \
+      build-base \
+      libressl-dev \
+      libffi-dev \
+      autoconf \
+      automake \
+      libtool \
+      # use Solidity compiler and AWS CLI
+      z3 \
+      # use deploy.sh
+      jq \
+      expect
+
+# use glibc instead of musl-dev
+# NOTE: This is because if it is musl-dev, an dynamic link error will occur in Solidity compiler.
+RUN wget -q -O /etc/apk/keys/sgerrand.rsa.pub https://alpine-pkgs.sgerrand.com/sgerrand.rsa.pub \
+ && wget https://github.com/sgerrand/alpine-pkg-glibc/releases/download/2.33-r0/glibc-2.33-r0.apk \
+ && apk add glibc-2.33-r0.apk \
+ && rm -f glibc-2.33-r0.apk
+ENV LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/lib
 
 # AWS CLI
-RUN wget -q https://awscli.amazonaws.com/awscli-exe-linux-$(arch).zip -O awscliv2.zip && \
-    unzip awscliv2.zip && \
-    ./aws/install && \
-    rm -r aws awscliv2.zip
+RUN wget -q https://awscli.amazonaws.com/awscli-exe-linux-$(arch).zip -O awscliv2.zip \
+ && unzip awscliv2.zip \
+ && ./aws/install \
+ && rm -r aws awscliv2.zip
 
-# pyenv
-RUN git clone https://github.com/pyenv/pyenv.git
-RUN mkdir -p /home/apl \
- && mv /pyenv /home/apl/.pyenv/ \
- && chown -R apl:apl /home/apl
+# add apl user/group
+# NOTE: '/bin/bash' was added when 'libtool' installed.
+RUN addgroup -g 1000 apl \
+ && adduser -G apl -D -s /bin/bash -u 1000 apl \
+ && echo 'apl ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers \
+ && chown -R apl:apl /app \
+ && echo 'export LANG=ja_JP.utf8' >> ~apl/.bash_profile \
+ && echo 'export PATH=$PATH:$HOME/.local/bin' >> ~apl/.bash_profile
 
-# install pyenv
+# Python requirements
 USER apl
-RUN echo 'export PYENV_ROOT="$HOME/.pyenv"' >> ~apl/.bash_profile \
- && echo 'export PATH="$PYENV_ROOT/bin:$PATH"' >> ~apl/.bash_profile \
- && echo 'eval "$(pyenv init -)"' >> ~apl/.bash_profile \
- && echo 'export LANG=ja_JP.utf8' >> ~apl/.bash_profile
-
-# install python & package
-RUN . ~/.bash_profile \
- && pyenv install 3.6.10 \
- && pyenv global 3.6.10 \
- && pip install --upgrade pip
-
-# requirements
 COPY requirements.txt /app/requirements.txt
-RUN . ~/.bash_profile \
- && pip install -r /app/requirements.txt
+RUN pip install --upgrade pip setuptools \
+ && pip install -r /app/requirements.txt \
+ && rm -f /app/requirements.txt
 
-# app
-USER root
-COPY . /app/ibet-SmartContract/
-RUN chown -R apl:apl /app/ibet-SmartContract && \
-    chmod 755 /app/ibet-SmartContract
-USER apl
-RUN . ~/.bash_profile \
-  && cd /app/ibet-SmartContract/ \
-  && brownie networks import data/networks.yml
-COPY qa.sh /app/ibet-SmartContract/
+# app deploy
+COPY --chown=apl:apl LICENSE /app/ibet-SmartContract/
+RUN mkdir -p /app/ibet-SmartContract/tools/
+COPY --chown=apl:apl tools/ /app/ibet-SmartContract/tools/
+COPY --chown=apl:apl brownie-config.yaml /app/ibet-SmartContract/
+RUN mkdir -p /app/ibet-SmartContract/data/
+COPY --chown=apl:apl data/ /app/ibet-SmartContract/data/
+RUN source ~apl/.bash_profile \
+ && cd /app/ibet-SmartContract/ \
+ && brownie networks import data/networks.yml
+RUN mkdir -p /app/ibet-SmartContract/scripts/
+COPY --chown=apl:apl scripts/ /app/ibet-SmartContract/scripts/
+RUN mkdir -p /app/ibet-SmartContract/interfaces/
+COPY --chown=apl:apl interfaces/ /app/ibet-SmartContract/interfaces/
+RUN mkdir -p /app/ibet-SmartContract/contracts/
+COPY --chown=apl:apl contracts/ /app/ibet-SmartContract/contracts/
+RUN find /app/ibet-SmartContract/ -type d -name __pycache__ | xargs rm -fr \
+ && chmod -R 755 /app/ibet-SmartContract/
 
-CMD /app/ibet-SmartContract/qa.sh
+CMD /app/ibet-SmartContract/scripts/deploy.sh
