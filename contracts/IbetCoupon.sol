@@ -37,10 +37,6 @@ contract IbetCoupon is Ownable, IbetStandardTokenInterface {
     bool public transferable; // 譲渡可否
     bool public initialOfferingStatus; // 新規募集ステータス（True：募集中、False：停止中）
 
-    // 残高数量
-    // account_address => balance
-    mapping(address => uint256) public balances;
-
     // 使用済数量
     // account_address => used quantity
     mapping(address => uint) public useds;
