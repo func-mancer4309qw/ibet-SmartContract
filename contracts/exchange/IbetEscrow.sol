@@ -16,7 +16,6 @@
 *
 * SPDX-License-Identifier: Apache-2.0
 */
-
 pragma solidity ^0.8.0;
 
 import "OpenZeppelin/openzeppelin-contracts@4.2.0/contracts/utils/math/SafeMath.sol";
@@ -26,7 +25,7 @@ import "../../interfaces/IbetExchangeInterface.sol";
 import "../../interfaces/IbetStandardTokenInterface.sol";
 
 
-/// @title ibet Decentralized Exchange
+/// @title ibet Escrow
 contract IbetEscrow is Ownable, IbetExchangeInterface {
     using SafeMath for uint256;
 
@@ -123,22 +122,6 @@ contract IbetEscrow is Ownable, IbetExchangeInterface {
         return EscrowStorage(storageAddress).getEscrow(_escrowId);
     }
 
-    /// @notice 残高数量の更新
-    /// @param _account アカウントアドレス
-    /// @param _token トークンアドレス
-    /// @param _value 更新後の残高数量
-    /// @return 処理結果
-    function setBalance(address _account, address _token, uint256 _value)
-        private
-        returns (bool)
-    {
-        return EscrowStorage(storageAddress).setBalance(
-            _account,
-            _token,
-            _value
-        );
-    }
-
     /// @notice 残高数量の参照
     /// @param _account アカウントアドレス
     /// @param _token トークンアドレス
@@ -152,22 +135,6 @@ contract IbetEscrow is Ownable, IbetExchangeInterface {
         return EscrowStorage(storageAddress).getBalance(
             _account,
             _token
-        );
-    }
-
-    /// @notice 拘束数量の更新
-    /// @param _account アカウントアドレス
-    /// @param _token トークンアドレス
-    /// @param _value 更新後の数量
-    /// @return 処理結果
-    function setCommitment(address _account, address _token, uint256 _value)
-        private
-        returns (bool)
-    {
-        return EscrowStorage(storageAddress).setCommitment(
-            _account,
-            _token,
-            _value
         );
     }
 
@@ -241,10 +208,18 @@ contract IbetEscrow is Ownable, IbetExchangeInterface {
         );
 
         // 更新：残高
-        setBalance(msg.sender, _token, balanceOf(msg.sender, _token).sub(_amount));
+        EscrowStorage(storageAddress).setBalance(
+            msg.sender,
+            _token,
+            balanceOf(msg.sender, _token).sub(_amount)
+        );
 
         // 更新：エスクロー中数量
-        setCommitment(msg.sender, _token, commitmentOf(msg.sender, _token).add(_amount));
+        EscrowStorage(storageAddress).setCommitment(
+            msg.sender,
+            _token,
+            commitmentOf(msg.sender, _token).add(_amount)
+        );
 
         // イベント登録
         emit EscrowCreated(
@@ -268,14 +243,19 @@ contract IbetEscrow is Ownable, IbetExchangeInterface {
     {
         // チェック：エスクローIDが直近ID以下であること
         require(
-            _escrowId <= latestEscrowId(),
+            _escrowId <= EscrowStorage(storageAddress).getLatestEscrowId(),
             "The escrowId must be less than or equal to the latest escrow ID."
         );
 
         Escrow memory escrow;
-        (escrow.token, escrow.sender, escrow.recipient,
-            escrow.amount, escrow.agent, escrow.valid) =
-                getEscrow(_escrowId);
+        (
+            escrow.token,
+            escrow.sender,
+            escrow.recipient,
+            escrow.amount,
+            escrow.agent,
+            escrow.valid
+        ) = EscrowStorage(storageAddress).getEscrow(_escrowId);
 
         // チェック：エスクローが有効であること
         require(
@@ -296,14 +276,14 @@ contract IbetEscrow is Ownable, IbetExchangeInterface {
         );
 
         // 更新：残高
-        setBalance(
+        EscrowStorage(storageAddress).setBalance(
             escrow.sender,
             escrow.token,
             balanceOf(escrow.sender, escrow.token).add(escrow.amount)
         );
 
         // 更新：エスクロー中数量
-        setCommitment(
+        EscrowStorage(storageAddress).setCommitment(
             escrow.sender,
             escrow.token,
             commitmentOf(escrow.sender, escrow.token).sub(escrow.amount)
@@ -341,14 +321,19 @@ contract IbetEscrow is Ownable, IbetExchangeInterface {
     {
         // チェック：エスクローIDが直近ID以下であること
         require(
-            _escrowId <= latestEscrowId(),
+            _escrowId <= EscrowStorage(storageAddress).getLatestEscrowId(),
             "The escrowId must be less than or equal to the latest escrow ID."
         );
 
         Escrow memory escrow;
-        (escrow.token, escrow.sender, escrow.recipient,
-            escrow.amount, escrow.agent, escrow.valid) =
-                getEscrow(_escrowId);
+        (
+            escrow.token,
+            escrow.sender,
+            escrow.recipient,
+            escrow.amount,
+            escrow.agent,
+            escrow.valid
+        ) = EscrowStorage(storageAddress).getEscrow(_escrowId);
 
         // チェック：エスクローが取消済みではないこと
         require(
@@ -369,14 +354,14 @@ contract IbetEscrow is Ownable, IbetExchangeInterface {
         );
 
         // 更新：残高
-        setBalance(
+        EscrowStorage(storageAddress).setBalance(
             escrow.recipient,
             escrow.token,
             balanceOf(escrow.recipient, escrow.token).add(escrow.amount)
         );
 
         // 更新：エスクロー中数量
-        setCommitment(
+        EscrowStorage(storageAddress).setCommitment(
             escrow.sender,
             escrow.token,
             commitmentOf(escrow.sender, escrow.token).sub(escrow.amount)
@@ -402,7 +387,6 @@ contract IbetEscrow is Ownable, IbetExchangeInterface {
             escrow.amount,
             escrow.agent
         );
-
         emit HolderChanged(
             escrow.token,
             escrow.sender,
@@ -431,7 +415,7 @@ contract IbetEscrow is Ownable, IbetExchangeInterface {
 
         // 更新処理：トークン引き出し（送信）
         IbetStandardTokenInterface(_token).transfer(msg.sender, balance);
-        setBalance(msg.sender, _token, 0);
+        EscrowStorage(storageAddress).setBalance(msg.sender, _token, 0);
 
         // イベント登録
         emit Withdrawn(_token, msg.sender);
@@ -446,7 +430,7 @@ contract IbetEscrow is Ownable, IbetExchangeInterface {
         public
         override
     {
-        setBalance(
+        EscrowStorage(storageAddress).setBalance(
             _from,
             msg.sender,
             balanceOf(_from, msg.sender).add(_value)
